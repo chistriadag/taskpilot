@@ -1,0 +1,13 @@
+# Backend
+fastapi>=0.100.0
+uvicorn>=0.22.0
+
+# Telegram bot
+aiogram>=3.0.0
+
+# База данных
+asyncpg>=0.28.0
+sqlalchemy>=2.0.0
+
+# Конфигурация
+python-dotenv>=1.0.0

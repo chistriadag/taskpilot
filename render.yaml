@@ -1,0 +1,13 @@
+# Render Blueprint: один сервис (бот + дашборд).
+# Как использовать: Dashboard → New → Blueprint → подключи репозиторий с этим файлом.
+# Добавь переменные BOT_TOKEN и DATABASE_URL в разделе Environment сервиса.
+
+services:
+  - type: web
+    runtime: docker
+    name: taskpilot
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false

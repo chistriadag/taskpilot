@@ -1,0 +1,13 @@
+# TaskPilot на VPS: один контейнер (бот + дашборд).
+# Запуск: docker-compose up -d
+# Остановка: docker-compose down
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8000:8000"
+    # Если .env в другой папке (например taskpilot/.env):
+    # env_file: taskpilot/.env

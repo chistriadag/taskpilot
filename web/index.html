@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TaskPilot — Дашборд</title>
+    <style>
+        :root { --bg: #1a1b26; --surface: #24283b; --text: #c0caf5; --accent: #7aa2f7; --done: #9ece6a; --danger: #f7768e; }
+        * { box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 1.5rem; line-height: 1.5; }
+        h1 { font-size: 1.5rem; margin: 0 0 1rem; color: var(--accent); }
+        .card { background: var(--surface); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+        input, button, textarea { font: inherit; padding: 0.5rem 0.75rem; border-radius: 6px; border: 1px solid #3b4261; background: var(--bg); color: var(--text); }
+        button { cursor: pointer; background: var(--accent); color: var(--bg); border: none; }
+        button.secondary { background: transparent; color: var(--accent); }
+        button.danger { background: var(--danger); color: var(--bg); }
+        button.small { padding: 0.25rem 0.5rem; font-size: 0.875rem; }
+        textarea { resize: vertical; min-height: 60px; width: 100%; }
+        .login-form { max-width: 320px; }
+        .login-form input { width: 100%; margin-bottom: 0.75rem; }
+        .login-form button { width: 100%; }
+        .task-list { list-style: none; padding: 0; margin: 0; }
+        .task-list li { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 0; border-bottom: 1px solid #3b4261; }
+        .task-list li:last-child { border-bottom: none; }
+        .task-text { flex: 1; }
+        .task-meta { font-size: 0.875rem; color: #787c99; margin-top: 0.25rem; }
+        .add-form label { display: block; margin-bottom: 0.25rem; }
+        .add-form input, .add-form textarea { width: 100%; margin-bottom: 0.75rem; }
+        .logout { margin-top: 1rem; }
+        .error { color: var(--danger); margin-top: 0.5rem; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+    <div id="file-protocol-warn" class="card" style="display: none; border: 1px solid var(--danger);">
+        <h1 style="color: var(--danger);">Открыт как файл — вход не сработает</h1>
+        <p>Запусти backend и открой дашборд по адресу:</p>
+        <p style="word-break: break-all;"><strong><a href="http://localhost:8000/" style="color: var(--accent);">http://localhost:8000/</a></strong></p>
+        <p>В терминале из папки проекта: <code>python run_backend.py</code> (или <code>cd .. && python run_backend.py</code> из папки taskpilot).</p>
+    </div>
+    <div id="login-screen" class="card login-form">
+        <h1>Вход в TaskPilot</h1>
+        <p>Получи код в боте Telegram командой <strong>/link</strong> и введи его ниже.</p>
+        <input type="text" id="code-input" placeholder="Код из бота" maxlength="10" autocomplete="off">
+        <button type="button" id="code-submit">Войти</button>
+        <p id="login-error" class="error hidden"></p>
+    </div>
+
+    <div id="dashboard" class="hidden">
+        <h1>TaskPilot — Мои задачи</h1>
+        <p id="user-hint" style="color: #787c99; font-size: 0.875rem;"></p>
+
+        <div class="card add-form">
+            <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">Добавить задачу</h2>
+            <label for="task-text">Текст</label>
+            <textarea id="task-text" placeholder="Что сделать?"></textarea>
+            <label for="task-deadline">Дедлайн (необязательно, YYYY-MM-DD или дата и время)</label>
+            <input type="text" id="task-deadline" placeholder="2026-02-25 или 2026-02-25T18:00">
+            <button type="button" id="task-add">Добавить</button>
+            <p id="add-error" class="error hidden"></p>
+        </div>
+
+        <div class="card">
+            <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">Список задач</h2>
+            <ul id="task-list" class="task-list"></ul>
+            <p id="list-empty" class="hidden">Задач пока нет.</p>
+            <p id="list-error" class="error hidden"></p>
+        </div>
+
+        <button id="logout" class="secondary logout">Выйти (отвязать код)</button>
+    </div>
+
+    <script>
+        const STORAGE_KEY = 'taskpilot_creator_id';
+        const api = (path, options = {}) => fetch('/api' + path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } });
+
+        function getCreatorId() {
+            const id = localStorage.getItem(STORAGE_KEY);
+            return id ? parseInt(id, 10) : null;
+        }
+
+        function setCreatorId(id) {
+            localStorage.setItem(STORAGE_KEY, String(id));
+        }
+
+        function clearCreatorId() {
+            localStorage.removeItem(STORAGE_KEY);
+        }
+
+        function showLogin() {
+            document.getElementById('login-screen').classList.remove('hidden');
+            document.getElementById('dashboard').classList.add('hidden');
+        }
+
+        function showDashboard() {
+            document.getElementById('login-screen').classList.add('hidden');
+            document.getElementById('dashboard').classList.remove('hidden');
+            document.getElementById('user-hint').textContent = 'ID: ' + getCreatorId() + ' (из Telegram)';
+            loadTasks();
+        }
+
+        async function loginWithCode(code) {
+            const errEl = document.getElementById('login-error');
+            errEl.classList.add('hidden');
+            let res, data = {};
+            try {
+                res = await api('/auth/code', { method: 'POST', body: JSON.stringify({ code: code.trim() }) });
+                data = await res.json().catch(() => ({}));
+            } catch (e) {
+                errEl.textContent = 'Не удалось связаться с сервером. Запусти backend (python run_backend.py) и открой страницу по адресу http://localhost:8000/';
+                errEl.classList.remove('hidden');
+                return;
+            }
+            if (!res.ok) {
+                errEl.textContent = data.detail || 'Неверный или просроченный код';
+                errEl.classList.remove('hidden');
+                return;
+            }
+            setCreatorId(data.creator_id);
+            showDashboard();
+        }
+
+        async function loadTasks() {
+            const cid = getCreatorId();
+            if (!cid) return;
+            const listEl = document.getElementById('task-list');
+            const emptyEl = document.getElementById('list-empty');
+            const errEl = document.getElementById('list-error');
+            errEl.classList.add('hidden');
+            emptyEl.classList.add('hidden');
+            listEl.innerHTML = '';
+
+            const res = await api('/tasks?creator_id=' + cid);
+            if (!res.ok) {
+                errEl.textContent = 'Не удалось загрузить задачи';
+                errEl.classList.remove('hidden');
+                return;
+            }
+            const tasks = await res.json();
+            if (tasks.length === 0) {
+                emptyEl.classList.remove('hidden');
+                return;
+            }
+            tasks.forEach(t => {
+                const li = document.createElement('li');
+                const meta = t.deadline ? 'До ' + (t.deadline.slice(0, 16).replace('T', ' ')) : (t.is_recurring ? 'Регулярная' : '—');
+                li.innerHTML = '<div class="task-text"><span>' + escapeHtml(t.text) + '</span><div class="task-meta">#' + t.id + ' · ' + meta + '</div></div><button class="small danger task-done" data-id="' + t.id + '">Выполнено</button>';
+                listEl.appendChild(li);
+            });
+            document.querySelectorAll('.task-done').forEach(btn => {
+                btn.addEventListener('click', () => markDone(parseInt(btn.dataset.id, 10)));
+            });
+        }
+
+        function escapeHtml(s) {
+            const div = document.createElement('div');
+            div.textContent = s;
+            return div.innerHTML;
+        }
+
+        async function markDone(id) {
+            const cid = getCreatorId();
+            if (!cid) return;
+            const res = await api('/tasks/' + id + '?creator_id=' + cid, { method: 'DELETE' });
+            if (res.ok) loadTasks();
+        }
+
+        async function addTask() {
+            const cid = getCreatorId();
+            if (!cid) return;
+            const textEl = document.getElementById('task-text');
+            const deadlineEl = document.getElementById('task-deadline');
+            const errEl = document.getElementById('add-error');
+            errEl.classList.add('hidden');
+            const text = (textEl.value || '').trim();
+            if (!text) {
+                errEl.textContent = 'Введите текст задачи';
+                errEl.classList.remove('hidden');
+                return;
+            }
+            const body = { creator_id: cid, text, is_recurring: false };
+            const deadline = (deadlineEl.value || '').trim();
+            if (deadline) body.deadline = deadline;
+
+            const res = await api('/tasks', { method: 'POST', body: JSON.stringify(body) });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                errEl.textContent = data.detail || 'Ошибка создания задачи';
+                errEl.classList.remove('hidden');
+                return;
+            }
+            textEl.value = '';
+            deadlineEl.value = '';
+            loadTasks();
+        }
+
+        document.getElementById('code-submit').addEventListener('click', () => {
+            const code = document.getElementById('code-input').value.trim();
+            if (code) loginWithCode(code);
+        });
+        document.getElementById('code-input').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('code-submit').click(); });
+
+        document.getElementById('task-add').addEventListener('click', addTask);
+        document.getElementById('logout').addEventListener('click', () => { clearCreatorId(); showLogin(); });
+
+        if (window.location.protocol === 'file:') {
+            document.getElementById('file-protocol-warn').style.display = 'block';
+            document.getElementById('login-screen').classList.add('hidden');
+        } else {
+            if (getCreatorId()) showDashboard();
+            else showLogin();
+        }
+    </script>
+</body>
+</html>
